@@ -14,7 +14,7 @@ struct NotchView: View {
         guard !model.hasNotch else { return false }
         switch nonNotchMode {
         case .always: return false
-        case .hover: return !model.isExpanded && model.activity == nil
+        case .hover: return !model.isExpanded && !model.activityVisible
         case .hidden: return true
         }
     }
@@ -23,7 +23,7 @@ struct NotchView: View {
         let activityHeight = model.notchSize.height + heightAdjust
         let size: CGSize = model.isExpanded
             ? model.expandedSize
-            : (model.activity != nil
+            : (model.activityVisible
                ? CGSize(width: model.activitySize.width, height: activityHeight)
                : model.notchSize)
         // Вогнутые «ушки» сверху и скругления снизу
@@ -54,13 +54,14 @@ struct NotchView: View {
                     removal: .blurFade.animation(NotchAnimation.contentOut)
                 ))
             } else if let activity = model.activity {
+                // Содержимое уведомления не удаляется, пока остров сужается:
+                // иконки едут к центру вместе с краями и растворяются с размытием
                 CompactActivityView(activity: activity)
                     .padding(.horizontal, 12 + top)
                     .frame(height: activityHeight)
-                    .transition(.asymmetric(
-                        insertion: .blurFade.animation(NotchAnimation.contentIn),
-                        removal: .blurFade.animation(NotchAnimation.contentOut)
-                    ))
+                    .modifier(BlurFadeModifier(amount: model.activityVisible ? 0 : 1))
+                    .id(activity)
+                    .transition(.opacity)
             }
         }
         // Ушки выходят за пределы выреза, поэтому добавляем их ширину

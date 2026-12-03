@@ -27,6 +27,8 @@ final class ClipboardHistory: ObservableObject {
 
     private var timer: Timer?
     private var lastChangeCount = NSPasteboard.general.changeCount
+    /// Тяжёлая работа с картинками — в фоне, чтобы не подтормаживать приложение
+    private let workQueue = DispatchQueue(label: "RequiemNotch.clipboard", qos: .utility)
     /// changeCount после нашей собственной записи — её не считаем новой копией
     private var ownChangeCount: Int?
     private let images = NSCache<NSString, NSImage>()
@@ -81,8 +83,8 @@ final class ClipboardHistory: ObservableObject {
         if let text = pasteboard.string(forType: .string),
            !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             add(text: text)
-        } else if let image = NSImage(pasteboard: pasteboard) {
-            add(image: image)
+        } else if let data = pasteboard.data(forType: .png) ?? pasteboard.data(forType: .tiff) {
+            add(imageData: data)
         }
     }
 
@@ -97,22 +99,32 @@ final class ClipboardHistory: ObservableObject {
                              fingerprint: fingerprint, date: Date()))
     }
 
-    private func add(image: NSImage) {
-        guard let tiff = image.tiffRepresentation,
-              let rep = NSBitmapImageRep(data: tiff),
-              let png = rep.representation(using: .png, properties: [:]) else { return }
-        // Огромные скриншоты не храним: больше 15 МБ
-        guard png.count < 15_000_000 else { return }
+    /// Сжатие в PNG и отпечаток считаются в фоне: на больших скриншотах это занимает
+    /// заметное время, и раньше на это время подвисало всё приложение
+    private func add(imageData data: Data) {
+        guard data.count < 60_000_000 else { return }
+        let folder = self.folder
+        workQueue.async { [weak self] in
+            guard let rep = NSBitmapImageRep(data: data),
+                  let png = rep.representation(using: .png, properties: [:]),
+                  png.count < 15_000_000 else { return }   // огромные скриншоты не храним
+            let fingerprint = "i:" + Self.digest(png)
+            let id = UUID()
+            let name = "\(id.uuidString).png"
+            let url = folder.appendingPathComponent(name)
+            guard (try? png.write(to: url)) != nil else { return }
 
-        let fingerprint = "i:" + Self.digest(png)
-        if bumpExisting(fingerprint) { return }
-
-        let id = UUID()
-        let name = "\(id.uuidString).png"
-        do { try png.write(to: folder.appendingPathComponent(name)) } catch { return }
-        images.setObject(image, forKey: name as NSString)
-        insert(ClipboardItem(id: id, kind: .image, imageFile: name,
-                             fingerprint: fingerprint, date: Date()))
+            DispatchQueue.main.async {
+                guard let self else { return }
+                // Такая картинка уже есть — поднимаем её, а лишний файл удаляем
+                if self.bumpExisting(fingerprint) {
+                    try? FileManager.default.removeItem(at: url)
+                    return
+                }
+                self.insert(ClipboardItem(id: id, kind: .image, imageFile: name,
+                                          fingerprint: fingerprint, date: Date()))
+            }
+        }
     }
 
     /// Стабильный отпечаток (не меняется между запусками, в отличие от hashValue)

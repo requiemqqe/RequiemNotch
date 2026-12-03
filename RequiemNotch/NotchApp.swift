@@ -89,6 +89,9 @@ final class NotchModel: ObservableObject {
     var isHiddenHere: Bool { !hasNotch && NonNotchMode.current == .hidden }
     /// Текущее мини-уведомление (nil — ничего не показываем)
     @Published var activity: NotchActivity? = nil
+    /// Уведомление сейчас видно. Отдельно от activity: при закрытии содержимое
+    /// остаётся внутри, пока остров сужается, и убирается только в конце анимации
+    @Published var activityVisible = false
     /// Реальный размер выреза (или запасной, если экран без выреза)
     @Published var notchSize = CGSize(width: 200, height: 32)
     /// Высота правой панели
@@ -134,6 +137,8 @@ final class NotchPanel: NSPanel {
         level = NSWindow.Level(rawValue: NSWindow.Level.mainMenu.rawValue + 3)
         backgroundColor = .clear
         isOpaque = false
+        // Тёмное оформление для системных элементов внутри острова
+        appearance = NSAppearance(named: .darkAqua)
         hasShadow = false
         isMovable = false
         acceptsMouseMovedEvents = true
@@ -141,7 +146,11 @@ final class NotchPanel: NSPanel {
         collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
     }
 
-    override var canBecomeKey: Bool { true }
+    // Остров НИКОГДА не забирает клавиатуру. Раньше после клика по острову он становился
+    // «ключевым окном» и перехватывал ⌘C / ⌘V и набор текста — вставка в другие
+    // приложения переставала работать, пока не кликнешь обратно в документ.
+    // Кнопки, ползунки, перетаскивание и меню работают и без этого
+    override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
 }
 
@@ -171,7 +180,10 @@ final class NotchWindowController {
             .environmentObject(nowPlaying)
             .environmentObject(bluetooth)
             .environmentObject(hud)
-            .environmentObject(clipboard))
+            .environmentObject(clipboard)
+            // Остров всегда чёрный — рисуем его в тёмной теме, даже если в macOS
+            // включена светлая (иначе серые иконки становятся тёмными и не видны)
+            .environment(\.colorScheme, .dark))
 
         // Камера работает, только пока остров раскрыт и выбрана вкладка зеркала
         model.$isExpanded
@@ -255,16 +267,38 @@ final class NotchWindowController {
         guard !model.isExpanded else { return }   // остров раскрыт — не мешаем
         guard !model.isHiddenHere else { return } // на Mac без выреза остров выключен
         activityHideWork?.cancel()
-        withAnimation(NotchAnimation.activityIn) {
+
+        if model.activityVisible {
+            // Уже что-то показано — меняем содержимое на месте
+            withAnimation(NotchAnimation.activityIn) { model.activity = activity }
+        } else {
+            // Сначала вставляем невидимое содержимое, на следующем кадре раскрываем остров —
+            // так иконки выезжают вместе с краями, а не появляются рывком
             model.activity = activity
-        }
-        let work = DispatchWorkItem { [weak self] in
-            withAnimation(NotchAnimation.activityOut) {
-                self?.model.activity = nil
+            DispatchQueue.main.async { [weak self] in
+                withAnimation(NotchAnimation.activityIn) { self?.model.activityVisible = true }
             }
         }
+
+        let work = DispatchWorkItem { [weak self] in self?.hideActivity() }
         activityHideWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + duration, execute: work)
+    }
+
+    /// Плавно скрыть уведомление: остров сужается, иконки съезжают к центру и растворяются
+    private func hideActivity(animated: Bool = true) {
+        activityHideWork?.cancel()
+        guard animated else {
+            model.activityVisible = false
+            model.activity = nil
+            return
+        }
+        withAnimation(NotchAnimation.activityOut) { model.activityVisible = false }
+        // Содержимое убираем только когда анимация закончилась
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+            guard let self, !self.model.activityVisible else { return }
+            self.model.activity = nil
+        }
     }
 
     // MARK: Наведение мыши
@@ -338,6 +372,9 @@ final class NotchWindowController {
                 break
             }
         }
+        // Остров раскрывают поверх уведомления — убираем его сразу,
+        // чтобы после сворачивания не всплыло устаревшее
+        if value && model.activity != nil { hideActivity(animated: false) }
         withAnimation(value ? NotchAnimation.open : NotchAnimation.close) {
             model.isExpanded = value
         }

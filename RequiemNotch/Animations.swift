@@ -8,10 +8,10 @@ enum NotchAnimation {
     static let open = Animation.spring(response: 0.42, dampingFraction: 0.78)
     /// Сворачивание острова
     static let close = Animation.spring(response: 0.32, dampingFraction: 0.92)
-    /// Появление мини-уведомления
-    static let activityIn = Animation.spring(response: 0.45, dampingFraction: 0.72)
-    /// Исчезновение мини-уведомления
-    static let activityOut = Animation.spring(response: 0.35, dampingFraction: 0.9)
+    /// Появление мини-уведомления: с лёгким «пружинным» отскоком, как на iPhone
+    static let activityIn = Animation.spring(response: 0.5, dampingFraction: 0.74)
+    /// Исчезновение мини-уведомления: мягко, без отскока
+    static let activityOut = Animation.spring(response: 0.5, dampingFraction: 0.92)
     /// Появление содержимого (чуть позже формы)
     static let contentIn = Animation.easeOut(duration: 0.28).delay(0.1)
     /// Исчезновение содержимого (быстрее формы)
