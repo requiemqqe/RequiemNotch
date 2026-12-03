@@ -5,6 +5,15 @@
     <link>https://github.com/requiemqqe/RequiemNotch</link>
     <!-- releases -->
     <item>
+      <title>Version 1.4.2</title>
+      <pubDate>Thu, 03 Dec 2026 21:34:09 +0200</pubDate>
+      <sparkle:version>3</sparkle:version>
+      <sparkle:shortVersionString>1.4.2</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <description><![CDATA[<p>Bug fixes</p>]]></description>
+      <enclosure url="https://github.com/requiemqqe/RequiemNotch/releases/download/v1.4.2/RequiemNotch-1.4.2.zip" sparkle:edSignature="vEBI1kyCTEpdnZyPdObJhna+mL+3lmPv2Y23k+MVj6oM81CPrs4IIr7EHZPcRV1jD66b3Wexgx8RGlp0qUtYDg==" length="2699802" type="application/octet-stream"/>
+    </item>
+    <item>
       <title>Version 1.4</title>
       <pubDate>Wed, 25 Nov 2026 23:19:56 -0800</pubDate>
       <sparkle:version>2</sparkle:version>
