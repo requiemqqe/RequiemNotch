@@ -9,8 +9,9 @@ struct NotchView: View {
     @AppStorage("activityHeightAdjust") private var heightAdjust: Double = 0
     @AppStorage("nonNotchMode") private var nonNotchMode: NonNotchMode = .hover
 
-    /// На Mac без выреза остров может прятаться в покое или совсем
+    /// Остров может прятаться (пауза, полноэкранный режим, режим без выреза)
     private var isInvisible: Bool {
+        if model.isHiddenHere { return true }
         guard !model.hasNotch else { return false }
         switch nonNotchMode {
         case .always: return false
@@ -81,8 +82,9 @@ struct NotchView: View {
         .opacity(isInvisible ? 0 : 1)
         // Приём файлов на весь остров (не зависит от анимаций содержимого)
         .onDrop(of: [.fileURL], isTargeted: $model.isDropTargeted) { providers in
-            // Файл тащат с нашей же полки — не принимаем, иначе будет дубликат
-            guard !shelf.isDraggingOut else { return false }
+            // Файл тащат с нашей же полки или полка отключена — не принимаем
+            let shelfEnabled = UserDefaults.standard.object(forKey: "showShelfTab") as? Bool ?? true
+            guard shelfEnabled, !shelf.isDraggingOut else { return false }
             if model.rightPanel != .shelf {
                 withAnimation(NotchAnimation.content) { model.rightPanel = .shelf }
             }
@@ -336,25 +338,27 @@ struct ExpandedContent: View {
 
 struct RightPanelView: View {
     @EnvironmentObject var model: NotchModel
+    @AppStorage("showShelfTab") private var shelfEnabled = true
     @AppStorage("clipboardHistory") private var clipboardEnabled = true
     @AppStorage("showMirrorButton") private var mirrorEnabled = true
     @Namespace private var selection
 
     /// Вкладки, включённые в настройках
     private var tabs: [RightPanel] {
-        RightPanel.allCases.filter { tab in
+        let enabled = RightPanel.allCases.filter { tab in
             switch tab {
-            case .shelf: return true
+            case .shelf: return shelfEnabled
             case .clipboard: return clipboardEnabled
             case .mirror: return mirrorEnabled
             }
         }
+        return enabled.isEmpty ? [.shelf] : enabled
     }
 
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
-            // Вкладку выключили в настройках, пока она была открыта — показываем полку
-            let current = tabs.contains(model.rightPanel) ? model.rightPanel : .shelf
+            // Вкладку выключили в настройках, пока она была открыта — показываем первую доступную
+            let current = tabs.contains(model.rightPanel) ? model.rightPanel : (tabs.first ?? .shelf)
 
             if tabs.count > 1 {
                 VStack(spacing: 4) {

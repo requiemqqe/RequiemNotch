@@ -12,18 +12,26 @@ struct NotchApp: App {
         // Иконка в строке меню
         MenuBarExtra {
             MenuBarContent()
+                .environmentObject(appDelegate.controller.model)
+                .environmentObject(appDelegate.controller.shelf)
+                .environmentObject(appDelegate.controller.clipboard)
+                .environmentObject(appDelegate.controller.hud)
         } label: {
             Image(nsImage: MenuBarIcon.image)
         }
         // Окно настроек
         Settings {
             SettingsView()
+                .environmentObject(appDelegate.controller.model)
+                .environmentObject(appDelegate.controller.shelf)
+                .environmentObject(appDelegate.controller.clipboard)
+                .environmentObject(appDelegate.controller.hud)
         }
     }
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    private var controller: NotchWindowController?
+    let controller = NotchWindowController()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Без иконки в Dock и без пункта меню (как у NotchNook)
@@ -31,9 +39,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Запомнить язык запуска — по нему настройки решают, нужен ли перезапуск
         _ = AppLanguage.atLaunch
 
-        let controller = NotchWindowController()
         controller.show()
-        self.controller = controller
 
         // Первый запуск — объяснить, как всё работает
         WelcomeWindow.showIfNeeded()
@@ -45,7 +51,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NotificationCenter.default.addObserver(
             forName: NSApplication.didChangeScreenParametersNotification,
             object: nil, queue: .main
-        ) { [weak self] _ in self?.controller?.reposition() }
+        ) { [weak self] _ in self?.controller.reposition() }
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        if UserDefaults.standard.bool(forKey: "shelfClearOnQuit") {
+            controller.shelf.clear()
+        }
     }
 }
 
@@ -58,6 +70,16 @@ enum NonNotchMode: String, CaseIterable, Identifiable {
 
     static var current: NonNotchMode {
         NonNotchMode(rawValue: UserDefaults.standard.string(forKey: "nonNotchMode") ?? "") ?? .hover
+    }
+}
+
+/// На каком экране показывать остров
+enum IslandScreenMode: String, CaseIterable, Identifiable {
+    case notch, main, cursor
+    var id: String { rawValue }
+
+    static var current: IslandScreenMode {
+        IslandScreenMode(rawValue: UserDefaults.standard.string(forKey: "islandScreenMode") ?? "") ?? .notch
     }
 }
 
@@ -84,9 +106,17 @@ final class NotchModel: ObservableObject {
     @Published var shelfCount = 0
     /// У текущего экрана есть вырез
     @Published var hasNotch = true
+    /// Остров временно поставлен на паузу из строки меню
+    @Published var isPaused = UserDefaults.standard.bool(forKey: "isIslandPaused") {
+        didSet { UserDefaults.standard.set(isPaused, forKey: "isIslandPaused") }
+    }
+    /// Остров скрыт из-за полноэкранного приложения
+    @Published var isFullscreenHidden = false
 
-    /// На Mac без выреза остров выключен совсем
-    var isHiddenHere: Bool { !hasNotch && NonNotchMode.current == .hidden }
+    /// Остров скрыт полностью (пауза, полноэкранный режим или выключен на Mac без выреза)
+    var isHiddenHere: Bool {
+        isPaused || isFullscreenHidden || (!hasNotch && NonNotchMode.current == .hidden)
+    }
     /// Текущее мини-уведомление (nil — ничего не показываем)
     @Published var activity: NotchActivity? = nil
     /// Уведомление сейчас видно. Отдельно от activity: при закрытии содержимое
@@ -163,9 +193,12 @@ final class NotchWindowController {
     let nowPlaying = NowPlayingMonitor()
     let bluetooth = BluetoothMonitor()
     let hud = HUDController()
-    private let panel = NotchPanel()
+    private lazy var panel = NotchPanel()
+    private weak var currentScreen: NSScreen?
     private var activityHideWork: DispatchWorkItem?
     private var dragPollTimer: Timer?
+    private var fullscreenTimer: Timer?
+    private var manuallyOpened = false
     private var monitors: [Any] = []
     /// Панель большая и прозрачная; видимая часть рисуется в SwiftUI
     /// (высота с запасом под полку из трёх рядов и тень)
@@ -198,6 +231,15 @@ final class NotchWindowController {
         shelf.$items
             .sink { [weak self] items in self?.model.shelfCount = items.count }
             .store(in: &subscriptions)
+        shelf.isCursorOutsideIsland = { [weak self] in
+            guard let self else { return false }
+            let mouse = NSEvent.mouseLocation
+            let f = self.panel.frame
+            let size = self.model.expandedSize
+            let hot = NSRect(x: f.midX - size.width / 2, y: f.maxY - size.height,
+                             width: size.width, height: size.height + 10)
+            return !hot.contains(mouse)
+        }
 
         clipboard.start()
 
@@ -226,12 +268,36 @@ final class NotchWindowController {
             guard Self.setting("showChargingActivity", default: true) else { return }
             self?.showActivity(.charging)
         }
-        // Кнопка «Preview» из настроек
-        NotificationCenter.default.addObserver(
-            forName: .testChargingActivity, object: nil, queue: .main
-        ) { [weak self] _ in
+        // Кнопки «Preview» из настроек и действие из строки меню
+        let nc = NotificationCenter.default
+        nc.addObserver(forName: .testChargingActivity, object: nil, queue: .main) { [weak self] _ in
             self?.showActivity(.charging)
         }
+        nc.addObserver(forName: .testMusicActivity, object: nil, queue: .main) { [weak self] _ in
+            self?.showActivity(.nowPlaying)
+        }
+        nc.addObserver(forName: .testBluetoothActivity, object: nil, queue: .main) { [weak self] _ in
+            self?.showActivity(.bluetooth)
+        }
+        nc.addObserver(forName: .testHUDActivity, object: nil, queue: .main) { [weak self] _ in
+            self?.hud.preview()
+        }
+        nc.addObserver(forName: .toggleManualExpand, object: nil, queue: .main) { [weak self] _ in
+            self?.toggleManualExpand()
+        }
+        nc.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.reposition()
+            self?.syncFullscreenMonitoring()
+        }
+
+        let wsNC = NSWorkspace.shared.notificationCenter
+        wsNC.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.updateFullscreenState()
+        }
+        wsNC.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.updateFullscreenState()
+        }
+        syncFullscreenMonitoring()
 
         reposition()
         panel.ignoresMouseEvents = true   // прозрачная часть не должна мешать кликам
@@ -239,7 +305,10 @@ final class NotchWindowController {
 
         let handler: (NSEvent) -> Void = { [weak self] event in
             switch event.type {
-            case .leftMouseDown, .leftMouseDragged:
+            case .leftMouseDown:
+                self?.handleMouseDownOutsideIfNeeded()
+                self?.startDragPollingIfNeeded()
+            case .leftMouseDragged:
                 self?.startDragPollingIfNeeded()
             case .leftMouseUp:
                 self?.stopDragPolling()
@@ -259,9 +328,21 @@ final class NotchWindowController {
         }
     }
 
+    private func targetScreen() -> NSScreen? {
+        switch IslandScreenMode.current {
+        case .notch:
+            return NSScreen.screens.first(where: { $0.notchSize != nil }) ?? NSScreen.main ?? NSScreen.screens.first
+        case .main:
+            return NSScreen.main ?? NSScreen.screens.first
+        case .cursor:
+            let mouse = NSEvent.mouseLocation
+            return NSScreen.screens.first(where: { $0.frame.contains(mouse) }) ?? NSScreen.main ?? NSScreen.screens.first
+        }
+    }
+
     func reposition() {
-        // Берём встроенный экран с вырезом, иначе основной
-        guard let screen = NSScreen.screens.first(where: { $0.notchSize != nil }) ?? NSScreen.main else { return }
+        guard let screen = targetScreen() else { return }
+        currentScreen = screen
         // Mac без выреза: «псевдовырез» высотой со строку меню
         let menuBarHeight = max(24, screen.frame.maxY - screen.visibleFrame.maxY)
         model.notchSize = screen.notchSize ?? CGSize(width: 180, height: menuBarHeight)
@@ -272,12 +353,110 @@ final class NotchWindowController {
                               width: panelSize.width,
                               height: panelSize.height),
                        display: true)
+        updateFullscreenState()
+    }
+
+    private func toggleManualExpand() {
+        guard !model.isHiddenHere else { return }
+        if model.isExpanded {
+            manuallyOpened = false
+            setExpanded(false)
+        } else {
+            manuallyOpened = true
+            setExpanded(true)
+        }
+    }
+
+    private func handleMouseDownOutsideIfNeeded() {
+        guard manuallyOpened, model.isExpanded else { return }
+        let mouse = NSEvent.mouseLocation
+        let f = panel.frame
+        let size = model.expandedSize
+        let hot = NSRect(x: f.midX - size.width / 2, y: f.maxY - size.height,
+                         width: size.width, height: size.height + 10)
+        if !hot.contains(mouse) {
+            manuallyOpened = false
+            setExpanded(false)
+        }
+    }
+
+    // MARK: Полноэкранный режим
+
+    private func syncFullscreenMonitoring() {
+        if Self.setting("hideInFullscreen", default: false) {
+            if fullscreenTimer == nil {
+                let timer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
+                    self?.updateFullscreenState()
+                }
+                timer.tolerance = 0.3
+                fullscreenTimer = timer
+            }
+            updateFullscreenState()
+        } else {
+            fullscreenTimer?.invalidate()
+            fullscreenTimer = nil
+            if model.isFullscreenHidden { model.isFullscreenHidden = false }
+        }
+    }
+
+    private func updateFullscreenState() {
+        guard Self.setting("hideInFullscreen", default: false),
+              let screen = currentScreen ?? targetScreen() else {
+            if model.isFullscreenHidden { model.isFullscreenHidden = false }
+            return
+        }
+        let fullscreen = Self.hasFullscreenWindow(on: screen)
+        guard fullscreen != model.isFullscreenHidden else { return }
+        model.isFullscreenHidden = fullscreen
+        if fullscreen {
+            manuallyOpened = false
+            if model.isExpanded { setExpanded(false) }
+            if model.activity != nil { hideActivity(animated: false) }
+        }
+    }
+
+    private static func hasFullscreenWindow(on screen: NSScreen) -> Bool {
+        guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
+            return false
+        }
+        let primaryHeight = NSScreen.screens.first?.frame.height ?? screen.frame.height
+        let screenRect = CGRect(
+            x: screen.frame.minX,
+            y: primaryHeight - screen.frame.maxY,
+            width: screen.frame.width,
+            height: screen.frame.height
+        )
+        let ownPID = ProcessInfo.processInfo.processIdentifier
+        let ignoredOwners: Set<String> = ["Dock", "Window Server", "NotificationCenter", "Control Center"]
+
+        for info in list {
+            guard let layer = info[kCGWindowLayer as String] as? Int, layer == 0,
+                  let pid = info[kCGWindowOwnerPID as String] as? Int32, pid != ownPID,
+                  let boundsDict = info[kCGWindowBounds as String] as? NSDictionary,
+                  let bounds = CGRect(dictionaryRepresentation: boundsDict) else { continue }
+            if let owner = info[kCGWindowOwnerName as String] as? String, ignoredOwners.contains(owner) {
+                continue
+            }
+            if abs(bounds.minX - screenRect.minX) <= 2,
+               abs(bounds.minY - screenRect.minY) <= 2,
+               abs(bounds.width - screenRect.width) <= 2,
+               abs(bounds.height - screenRect.height) <= 2 {
+                return true
+            }
+        }
+        return false
+    }
+
+    private var activityDuration: Double {
+        let value = UserDefaults.standard.double(forKey: "activityDuration")
+        return value > 0 ? value : 3.0
     }
 
     /// Показать мини-уведомление на несколько секунд
-    func showActivity(_ activity: NotchActivity, duration: Double = 3) {
+    func showActivity(_ activity: NotchActivity, duration: Double? = nil) {
         guard !model.isExpanded else { return }   // остров раскрыт — не мешаем
-        guard !model.isHiddenHere else { return } // на Mac без выреза остров выключен
+        guard !model.isHiddenHere else { return } // остров скрыт / на паузе
+        let stayDuration = duration ?? (activity == .hud ? 1.5 : activityDuration)
         activityHideWork?.cancel()
 
         if model.activityVisible {
@@ -294,7 +473,7 @@ final class NotchWindowController {
 
         let work = DispatchWorkItem { [weak self] in self?.hideActivity() }
         activityHideWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + duration, execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + stayDuration, execute: work)
     }
 
     /// Плавно скрыть уведомление: остров сужается, иконки съезжают к центру и растворяются
@@ -359,11 +538,22 @@ final class NotchWindowController {
     }
 
     private func updateHover() {
-        // На Mac без выреза остров выключен — не раскрываем
+        // Остров скрыт (пауза, полноэкранный режим или выключен на Mac без выреза)
         if model.isHiddenHere {
+            manuallyOpened = false
             if model.isExpanded { setExpanded(false) }
             return
         }
+
+        // Режим следования за курсором: переносим панель при смене экрана
+        if IslandScreenMode.current == .cursor && !model.isExpanded {
+            let mouse = NSEvent.mouseLocation
+            if let hoveredScreen = NSScreen.screens.first(where: { $0.frame.contains(mouse) }),
+               hoveredScreen !== currentScreen {
+                reposition()
+            }
+        }
+
         let draggingFile = isDraggingExternalFile()
         let mouse = NSEvent.mouseLocation
         let f = panel.frame
@@ -381,9 +571,16 @@ final class NotchWindowController {
                          width: size.width, height: size.height + 10)
         let inside = hot.contains(mouse)
 
+        // Если открыли через строку меню — ждём, пока курсор сам зайдёт в остров, и не закрываем до этого
+        if manuallyOpened && model.isExpanded {
+            if inside { manuallyOpened = false }
+            cancelPending()
+            return
+        }
+
         // Тащат внешний файл на свёрнутый вырез — раскрываем мгновенно на вкладку полки,
         // чтобы drop не потерялся даже при быстром движении
-        if !model.isExpanded && inside && draggingFile {
+        if !model.isExpanded && inside && draggingFile && Self.setting("showShelfTab", default: true) {
             cancelPending()
             if model.rightPanel != .shelf {
                 withAnimation(NotchAnimation.content) { model.rightPanel = .shelf }
@@ -426,14 +623,21 @@ final class NotchWindowController {
         pendingTarget = nil
     }
 
+    private static func firstEnabledPanel() -> RightPanel {
+        if setting("showShelfTab", default: true) { return .shelf }
+        if setting("clipboardHistory", default: true) { return .clipboard }
+        if setting("showMirrorButton", default: true) { return .mirror }
+        return .shelf
+    }
+
     private func setExpanded(_ value: Bool) {
-        // Вкладку выключили в настройках, пока она была выбрана — вернуться к полке
-        // (иначе остров брал бы её высоту, а камера могла бы включиться)
+        // Вкладку выключили в настройках, пока она была выбрана — переключиться на доступную
         if value {
             switch model.rightPanel {
-            case .clipboard where !Self.setting("clipboardHistory", default: true),
+            case .shelf where !Self.setting("showShelfTab", default: true),
+                 .clipboard where !Self.setting("clipboardHistory", default: true),
                  .mirror where !Self.setting("showMirrorButton", default: true):
-                model.rightPanel = .shelf
+                model.rightPanel = Self.firstEnabledPanel()
             default:
                 break
             }
@@ -446,7 +650,10 @@ final class NotchWindowController {
         }
         panel.ignoresMouseEvents = !value
         // Свернулись — зеркало выключаем (камера гаснет)
-        if !value && model.rightPanel == .mirror { model.rightPanel = .shelf }
+        if !value {
+            manuallyOpened = false
+            if model.rightPanel == .mirror { model.rightPanel = Self.firstEnabledPanel() }
+        }
 
         // Лёгкий щелчок трекпада при раскрытии
         if value && Self.setting("hapticFeedback", default: true) {
@@ -458,4 +665,11 @@ final class NotchWindowController {
     private static func setting(_ key: String, default value: Bool) -> Bool {
         UserDefaults.standard.object(forKey: key) as? Bool ?? value
     }
+}
+
+extension Notification.Name {
+    static let testMusicActivity = Notification.Name("RequiemNotch.testMusicActivity")
+    static let testBluetoothActivity = Notification.Name("RequiemNotch.testBluetoothActivity")
+    static let testHUDActivity = Notification.Name("RequiemNotch.testHUDActivity")
+    static let toggleManualExpand = Notification.Name("RequiemNotch.toggleManualExpand")
 }

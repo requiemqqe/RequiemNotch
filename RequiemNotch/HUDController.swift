@@ -33,6 +33,13 @@ final class HUDController: ObservableObject {
     private var isEnabled: Bool {
         UserDefaults.standard.object(forKey: "replaceSystemHUD") as? Bool ?? false
     }
+    private var isVolumeEnabled: Bool {
+        isEnabled && (UserDefaults.standard.object(forKey: "replaceVolumeHUD") as? Bool ?? true)
+    }
+    private var isBrightnessEnabled: Bool {
+        isEnabled && (UserDefaults.standard.object(forKey: "replaceBrightnessHUD") as? Bool ?? true)
+    }
+    private var isAnyHUDEnabled: Bool { isVolumeEnabled || isBrightnessEnabled }
 
     // MARK: Запуск
 
@@ -61,7 +68,7 @@ final class HUDController: ObservableObject {
 
     /// Включить или выключить перехват клавиш по настройке и наличию разрешения
     private func updateState() {
-        if isEnabled {
+        if isAnyHUDEnabled {
             if AXIsProcessTrusted() {
                 startTap()
                 permissionTimer?.invalidate()
@@ -157,12 +164,12 @@ final class HUDController: ObservableObject {
 
         guard let key else { return pass }
 
-        // Не умеем управлять этим устройством — пусть делает система
+        // Не умеем управлять этим устройством или отключили в настройках — пусть делает система
         switch key {
         case .soundUp, .soundDown, .mute:
-            guard SystemVolume.canSet else { return pass }
+            guard isVolumeEnabled, SystemVolume.canSet else { return pass }
         case .brightnessUp, .brightnessDown:
-            guard DisplayBrightness.isAvailable else { return pass }
+            guard isBrightnessEnabled, DisplayBrightness.isAvailable else { return pass }
         }
 
         // ⌥ без ⇧ — системное сочетание (открыть настройки звука/дисплея)
@@ -201,6 +208,13 @@ final class HUDController: ObservableObject {
             DisplayBrightness.value = brightness
             show(.brightness, level: brightness)
         }
+    }
+
+    func preview() {
+        kind = .volume
+        level = max(0.2, min(max(SystemVolume.volume, 0), 1))
+        isMuted = SystemVolume.isMuted
+        onShow?()
     }
 
     private func show(_ kind: HUDKind, level: Float, muted: Bool = false) {
@@ -242,7 +256,7 @@ final class HUDController: ObservableObject {
         self.kind = .volume
         self.level = volume
         self.isMuted = muted
-        guard isEnabled, !isStarting else { return }
+        guard isVolumeEnabled, !isStarting else { return }
         onShow?()
     }
 }

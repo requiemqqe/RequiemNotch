@@ -2,6 +2,7 @@ import SwiftUI
 import AppKit
 import Combine
 import CryptoKit
+import ApplicationServices
 
 // MARK: - Запись в истории буфера обмена
 
@@ -35,6 +36,12 @@ final class ClipboardHistory: ObservableObject {
 
     private var isEnabled: Bool {
         UserDefaults.standard.object(forKey: "clipboardHistory") as? Bool ?? true
+    }
+    private var saveImages: Bool {
+        UserDefaults.standard.object(forKey: "clipboardSaveImages") as? Bool ?? true
+    }
+    private var autoPaste: Bool {
+        UserDefaults.standard.bool(forKey: "clipboardAutoPaste")
     }
     private var limit: Int {
         let value = UserDefaults.standard.integer(forKey: "clipboardLimit")
@@ -83,7 +90,7 @@ final class ClipboardHistory: ObservableObject {
         if let text = pasteboard.string(forType: .string),
            !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             add(text: text)
-        } else if let data = pasteboard.data(forType: .png) ?? pasteboard.data(forType: .tiff) {
+        } else if saveImages, let data = pasteboard.data(forType: .png) ?? pasteboard.data(forType: .tiff) {
             add(imageData: data)
         }
     }
@@ -182,6 +189,24 @@ final class ClipboardHistory: ObservableObject {
             withAnimation(NotchAnimation.content) { items.insert(moved, at: insertionIndex) }
             save()
         }
+
+        // Опциональная автовставка ⌘V в активное окно (требует Универсальный доступ)
+        if autoPaste && AXIsProcessTrusted() {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                Self.sendPasteShortcut()
+            }
+        }
+    }
+
+    private static func sendPasteShortcut() {
+        let source = CGEventSource(stateID: .hidSystemState)
+        let vKeyCode: CGKeyCode = 0x09
+        guard let down = CGEvent(keyboardEventSource: source, virtualKey: vKeyCode, keyDown: true),
+              let up = CGEvent(keyboardEventSource: source, virtualKey: vKeyCode, keyDown: false) else { return }
+        down.flags = .maskCommand
+        up.flags = .maskCommand
+        down.post(tap: .cgSessionEventTap)
+        up.post(tap: .cgSessionEventTap)
     }
 
     func togglePin(_ item: ClipboardItem) {
@@ -206,6 +231,18 @@ final class ClipboardHistory: ObservableObject {
         withAnimation(NotchAnimation.content) { items.removeAll { !$0.isPinned } }
         removed.forEach(deleteFile)
         save()
+    }
+
+    /// Очистить всю историю, включая закреплённые записи
+    func clearAll() {
+        let removed = items
+        withAnimation(NotchAnimation.content) { items.removeAll() }
+        removed.forEach(deleteFile)
+        save()
+    }
+
+    func revealFolderInFinder() {
+        NSWorkspace.shared.activateFileViewerSelecting([folder])
     }
 
     func image(for item: ClipboardItem) -> NSImage? {

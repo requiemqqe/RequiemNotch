@@ -17,11 +17,31 @@ final class NowPlayingMonitor: ObservableObject {
     var onTrackChanged: (() -> Void)?
 
     private let controller = MediaController()
+    private var rawInfo: TrackInfo?
     private var lastTrackKey: String?
     private var restartAttempts = 0
+    private var lastIgnoreBrowsers = UserDefaults.standard.bool(forKey: "ignoreBrowserMedia")
+    private var defaultsObserver: NSObjectProtocol?
     /// Состояние ⏯ сразу после нажатия — не ждём, пока плеер подтвердит
     @Published private var optimisticPlaying: Bool?
     private var optimisticResetWork: DispatchWorkItem?
+
+    private static let browserBundleIDs: Set<String> = [
+        "com.apple.Safari",
+        "com.apple.SafariTechnologyPreview",
+        "com.google.Chrome",
+        "com.google.Chrome.canary",
+        "org.chromium.Chromium",
+        "org.mozilla.firefox",
+        "org.mozilla.firefoxdeveloperedition",
+        "company.thebrowser.Browser",
+        "com.brave.Browser",
+        "com.microsoft.edgemac",
+        "com.operasoftware.Opera",
+        "com.vivaldi.Vivaldi",
+        "app.zen-browser.zen",
+        "com.kagi.kagimacOS"
+    ]
 
     var hasMedia: Bool { !(payload?.title ?? "").isEmpty }
     var isPlaying: Bool { optimisticPlaying ?? reportedPlaying }
@@ -59,12 +79,31 @@ final class NowPlayingMonitor: ObservableObject {
     }
 
     func start() {
+        defaultsObserver = NotificationCenter.default.addObserver(
+            forName: UserDefaults.didChangeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            guard let self else { return }
+            let ignore = UserDefaults.standard.bool(forKey: "ignoreBrowserMedia")
+            if ignore != self.lastIgnoreBrowsers {
+                self.lastIgnoreBrowsers = ignore
+                self.handle(self.rawInfo)
+            }
+        }
         controller.startListening()
     }
 
     private func handle(_ info: TrackInfo?) {
+        rawInfo = info
+        let ignoreBrowsers = UserDefaults.standard.bool(forKey: "ignoreBrowserMedia")
+        let filteredInfo: TrackInfo? = {
+            guard ignoreBrowsers,
+                  let bid = info?.payload.bundleIdentifier,
+                  Self.browserBundleIDs.contains(bid) else { return info }
+            return nil
+        }()
+
         let wasPlaying = isPlaying
-        payload = info?.payload
+        payload = filteredInfo?.payload
         restartAttempts = 0
         // Плеер подтвердил новое состояние — «опережающее» больше не нужно
         if let optimistic = optimisticPlaying, reportedPlaying == optimistic {
@@ -91,7 +130,9 @@ final class NowPlayingMonitor: ObservableObject {
             artworkColorKey = nil
         }
 
-        if hasMedia && isPlaying && (changed || !wasPlaying) {
+        let onChangeOnly = UserDefaults.standard.bool(forKey: "musicActivityOnChangeOnly")
+        let shouldNotify = onChangeOnly ? changed : (changed || !wasPlaying)
+        if hasMedia && isPlaying && shouldNotify {
             onTrackChanged?()
         }
     }

@@ -11,8 +11,12 @@ final class ShelfModel: ObservableObject {
     /// Сейчас тащат файл С полки — остров не должен принимать его обратно
     @Published private(set) var isDraggingOut = false
 
+    /// Проверяет, находится ли курсор вне острова после перетаскивания
+    var isCursorOutsideIsland: (() -> Bool)?
+
     private let storageKey = "shelfItems"
     private var dragWatcher: Timer?
+    private var draggedURL: URL?
 
     init() {
         // Восстанавливаем полку после перезапуска, пропуская удалённые/перемещённые файлы
@@ -103,13 +107,24 @@ final class ShelfModel: ObservableObject {
     }
 
     /// Начали тащить файл с полки: до отпускания кнопки мыши остров его не принимает
-    func beginDragOut() {
+    func beginDragOut(url: URL) {
         isDraggingOut = true
+        draggedURL = url
         dragWatcher?.invalidate()
         dragWatcher = Timer.scheduledTimer(withTimeInterval: 0.15, repeats: true) { [weak self] timer in
             guard NSEvent.pressedMouseButtons & 1 == 0 else { return }
             timer.invalidate()
-            self?.isDraggingOut = false
+            guard let self else { return }
+            self.isDraggingOut = false
+            let dragged = self.draggedURL
+            self.draggedURL = nil
+            if let dragged,
+               UserDefaults.standard.bool(forKey: "shelfRemoveOnDragOut"),
+               self.isCursorOutsideIsland?() == true {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+                    withAnimation(NotchAnimation.content) { self?.remove(dragged) }
+                }
+            }
         }
     }
 
@@ -263,7 +278,7 @@ struct ShelfItemView: View {
         .animation(.spring(response: 0.25, dampingFraction: 0.7), value: hovering)
         // Утащить файл с полки в Finder или любое приложение
         .onDrag {
-            shelf.beginDragOut()
+            shelf.beginDragOut(url: url)
             return NSItemProvider(object: url as NSURL)
         }
         // Двойной клик — открыть
