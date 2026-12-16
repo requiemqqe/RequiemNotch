@@ -70,6 +70,12 @@ struct NotchView: View {
         .animation(NotchAnimation.open, value: model.panelHeight)
         // Всё, что выходит за чёрную форму, не видно
         .clipShape(NotchShape(topRadius: top, bottomRadius: bottom))
+        // Подсветка края при наведении внешнего файла
+        .overlay {
+            NotchShape(topRadius: top, bottomRadius: bottom)
+                .stroke(.white.opacity(model.isDropTargeted && !shelf.isDraggingOut ? 0.35 : 0),
+                        lineWidth: 1.5)
+        }
         // Мягкая тень у раскрытого острова
         .shadow(color: .black.opacity(model.isExpanded ? 0.45 : 0), radius: 18, y: 8)
         .opacity(isInvisible ? 0 : 1)
@@ -77,6 +83,9 @@ struct NotchView: View {
         .onDrop(of: [.fileURL], isTargeted: $model.isDropTargeted) { providers in
             // Файл тащат с нашей же полки — не принимаем, иначе будет дубликат
             guard !shelf.isDraggingOut else { return false }
+            if model.rightPanel != .shelf {
+                withAnimation(NotchAnimation.content) { model.rightPanel = .shelf }
+            }
             shelf.add(providers: providers)
             return true
         }

@@ -42,11 +42,44 @@ final class ShelfModel: ObservableObject {
         // Файл тащат с нашей же полки — это не новый файл
         guard !isDraggingOut else { return }
         for provider in providers {
-            _ = provider.loadObject(ofClass: URL.self) { [weak self] url, _ in
-                guard let url else { return }
+            Self.extractFileURL(from: provider) { [weak self] url in
+                guard let url, url.isFileURL else { return }
                 DispatchQueue.main.async {
                     withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) { self?.add(url) }
                 }
+            }
+        }
+    }
+
+    private static func extractFileURL(from provider: NSItemProvider, completion: @escaping (URL?) -> Void) {
+        if provider.canLoadObject(ofClass: URL.self) {
+            _ = provider.loadObject(ofClass: URL.self) { url, _ in
+                if let url, url.isFileURL {
+                    completion(url)
+                } else {
+                    loadFileURLItem(from: provider, completion: completion)
+                }
+            }
+        } else {
+            loadFileURLItem(from: provider, completion: completion)
+        }
+    }
+
+    private static func loadFileURLItem(from provider: NSItemProvider, completion: @escaping (URL?) -> Void) {
+        let typeID = UTType.fileURL.identifier
+        guard provider.hasItemConformingToTypeIdentifier(typeID) else {
+            completion(nil)
+            return
+        }
+        provider.loadItem(forTypeIdentifier: typeID, options: nil) { item, _ in
+            if let url = item as? URL {
+                completion(url)
+            } else if let data = item as? Data {
+                completion(URL(dataRepresentation: data, relativeTo: nil))
+            } else if let str = item as? String {
+                completion(URL(string: str) ?? URL(fileURLWithPath: str))
+            } else {
+                completion(nil)
             }
         }
     }

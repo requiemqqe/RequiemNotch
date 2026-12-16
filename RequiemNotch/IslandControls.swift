@@ -30,6 +30,15 @@ struct HeaderLeading: View {
             }
         }
         .animation(NotchAnimation.content, value: active)
+        .onAppear {
+            brightnessAvailable = DisplayBrightness.isAvailable
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)) { _ in
+            brightnessAvailable = DisplayBrightness.isAvailable
+            if !brightnessAvailable && active == .brightness {
+                active = nil
+            }
+        }
     }
 }
 
@@ -101,6 +110,9 @@ struct IslandSliderControl: View {
         // Громкость или яркость поменяли клавишами — ползунок следует за ними
         .onReceive(hud.$level) { _ in
             if !dragging { read() }
+        }
+        .onReceive(hud.$isMuted) { _ in
+            if kind == .volume && !dragging { read() }
         }
     }
 

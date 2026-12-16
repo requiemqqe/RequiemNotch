@@ -165,6 +165,7 @@ final class NotchWindowController {
     let hud = HUDController()
     private let panel = NotchPanel()
     private var activityHideWork: DispatchWorkItem?
+    private var dragPollTimer: Timer?
     private var monitors: [Any] = []
     /// Панель большая и прозрачная; видимая часть рисуется в SwiftUI
     /// (высота с запасом под полку из трёх рядов и тень)
@@ -236,11 +237,22 @@ final class NotchWindowController {
         panel.ignoresMouseEvents = true   // прозрачная часть не должна мешать кликам
         panel.orderFrontRegardless()
 
-        let handler: (NSEvent) -> Void = { [weak self] _ in self?.updateHover() }
-        if let g = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged, .leftMouseUp], handler: handler) {
+        let handler: (NSEvent) -> Void = { [weak self] event in
+            switch event.type {
+            case .leftMouseDown, .leftMouseDragged:
+                self?.startDragPollingIfNeeded()
+            case .leftMouseUp:
+                self?.stopDragPolling()
+            default:
+                break
+            }
+            self?.updateHover()
+        }
+        let mask: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDown, .leftMouseDragged, .leftMouseUp]
+        if let g = NSEvent.addGlobalMonitorForEvents(matching: mask, handler: handler) {
             monitors.append(g)
         }
-        if let l = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged, .leftMouseUp], handler: { e in
+        if let l = NSEvent.addLocalMonitorForEvents(matching: mask, handler: { e in
             handler(e); return e
         }) {
             monitors.append(l)
@@ -315,23 +327,76 @@ final class NotchWindowController {
         UserDefaults.standard.object(forKey: "closeDelay") as? Double ?? 0.30
     }
 
+    private func startDragPollingIfNeeded() {
+        guard dragPollTimer == nil else { return }
+        let timer = Timer.scheduledTimer(withTimeInterval: 0.06, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            if NSEvent.pressedMouseButtons & 1 == 0 {
+                self.stopDragPolling()
+                self.updateHover()
+                return
+            }
+            self.updateHover()
+        }
+        timer.tolerance = 0.02
+        dragPollTimer = timer
+    }
+
+    private func stopDragPolling() {
+        dragPollTimer?.invalidate()
+        dragPollTimer = nil
+    }
+
+    private func isDraggingExternalFile() -> Bool {
+        guard !shelf.isDraggingOut else { return false }
+        guard NSEvent.pressedMouseButtons & 1 != 0 else { return false }
+        let dragPasteboard = NSPasteboard(name: .drag)
+        guard dragPasteboard.types?.contains(.fileURL) == true else { return false }
+        return dragPasteboard.canReadObject(
+            forClasses: [NSURL.self],
+            options: [.urlReadingFileURLsOnly: true]
+        )
+    }
+
     private func updateHover() {
         // На Mac без выреза остров выключен — не раскрываем
         if model.isHiddenHere {
             if model.isExpanded { setExpanded(false) }
             return
         }
+        let draggingFile = isDraggingExternalFile()
         let mouse = NSEvent.mouseLocation
         let f = panel.frame
-        // Зона срабатывания: чуть больше выреза в свёрнутом виде, весь остров — в раскрытом
+        // Зона срабатывания: чуть больше выреза в свёрнутом виде (и шире, когда несут файл),
+        // весь остров — в раскрытом
+        let collapsedPadX: CGFloat = draggingFile ? 60 : 20
+        let collapsedPadY: CGFloat = draggingFile ? 16 : 6
         let size = model.isExpanded
             ? model.expandedSize
-            : CGSize(width: model.notchSize.width + 20, height: model.notchSize.height + 6)
+            : CGSize(width: model.notchSize.width + collapsedPadX,
+                     height: model.notchSize.height + collapsedPadY)
         // +10 сверху: у самого края экрана y курсора == верхней границе,
         // а NSRect.contains верхнюю границу не включает — отсюда были «прыжки»
         let hot = NSRect(x: f.midX - size.width / 2, y: f.maxY - size.height,
                          width: size.width, height: size.height + 10)
         let inside = hot.contains(mouse)
+
+        // Тащат внешний файл на свёрнутый вырез — раскрываем мгновенно на вкладку полки,
+        // чтобы drop не потерялся даже при быстром движении
+        if !model.isExpanded && inside && draggingFile {
+            cancelPending()
+            if model.rightPanel != .shelf {
+                withAnimation(NotchAnimation.content) { model.rightPanel = .shelf }
+            }
+            setExpanded(true)
+            return
+        }
+
+        // Пока над раскрытым островом держат файл — не сворачиваем
+        if !inside && model.isExpanded && model.isDropTargeted {
+            cancelPending()
+            return
+        }
 
         // Курсор там, где и должен быть — отменяем запланированное переключение
         guard inside != model.isExpanded else {
@@ -344,11 +409,12 @@ final class NotchWindowController {
         cancelPending()
         pendingTarget = inside
         let work = DispatchWorkItem { [weak self] in
-            self?.pendingTarget = nil
+            guard let self else { return }
+            self.pendingTarget = nil
             // Пока зажата кнопка мыши (тащим файл) — не сворачиваем,
             // иначе перетаскивание с полки оборвётся. Свернёмся после отпускания.
-            if !inside && NSEvent.pressedMouseButtons & 1 != 0 { return }
-            self?.setExpanded(inside)
+            if !inside && (NSEvent.pressedMouseButtons & 1 != 0 || self.model.isDropTargeted) { return }
+            self.setExpanded(inside)
         }
         hoverWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + (inside ? openDelay : closeDelay), execute: work)

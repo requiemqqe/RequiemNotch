@@ -37,6 +37,8 @@ final class HUDController: ObservableObject {
     // MARK: Запуск
 
     func start() {
+        level = min(max(SystemVolume.volume, 0), 1)
+        isMuted = SystemVolume.isMuted || level == 0
         // Слушаем громкость (ползунок в Пункте управления, другие приложения)
         attachVolumeListener()
         var defaultDevice = AudioObjectPropertyAddress(
@@ -235,9 +237,13 @@ final class HUDController: ObservableObject {
     }
 
     private func systemVolumeChanged() {
+        let volume = min(max(SystemVolume.volume, 0), 1)
+        let muted = SystemVolume.isMuted || volume == 0
+        self.kind = .volume
+        self.level = volume
+        self.isMuted = muted
         guard isEnabled, !isStarting else { return }
-        let volume = SystemVolume.volume
-        show(.volume, level: volume, muted: SystemVolume.isMuted || volume == 0)
+        onShow?()
     }
 }
 
