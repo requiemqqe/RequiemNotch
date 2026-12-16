@@ -5,6 +5,15 @@
     <link>https://github.com/requiemqqe/RequiemNotch</link>
     <!-- releases -->
     <item>
+      <title>Version 1.4.5</title>
+      <pubDate>Thu, 17 Dec 2026 01:14:28 +0200</pubDate>
+      <sparkle:version>6</sparkle:version>
+      <sparkle:shortVersionString>1.4.5</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <description><![CDATA[<p>New sidebar Settings, fullscreen auto-hide, multi-display support, shelf/media/clipboard/HUD controls</p>]]></description>
+      <enclosure url="https://github.com/requiemqqe/RequiemNotch/releases/download/v1.4.5/RequiemNotch-1.4.5.zip" sparkle:edSignature="U/2mQspMBnc3gQzqHB7a5sgHA7Ja9HCl9Ba4Xekjl8+W6Ttaau1QwhBVcKRYnOgnBzsliXZQGD0tHXZJUMlACQ==" length="2644173" type="application/octet-stream"/>
+    </item>
+    <item>
       <title>Version 1.4.4</title>
       <pubDate>Thu, 17 Dec 2026 01:02:02 +0200</pubDate>
       <sparkle:version>5</sparkle:version>
