@@ -5,6 +5,24 @@
     <link>https://github.com/requiemqqe/RequiemNotch</link>
     <!-- releases -->
     <item>
+      <title>Version 1.4.4</title>
+      <pubDate>Thu, 17 Dec 2026 01:02:02 +0200</pubDate>
+      <sparkle:version>5</sparkle:version>
+      <sparkle:shortVersionString>1.4.4</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <description><![CDATA[<p>Improve drag-and-drop, Bluetooth, brightness sync and release script</p>]]></description>
+      <enclosure url="https://github.com/requiemqqe/RequiemNotch/releases/download/v1.4.4/RequiemNotch-1.4.4.zip" sparkle:edSignature="dooyl10dzXMql2j/jtsYUSdTzMkgVW/z4pk49uXOC0a7vYXTGSW5ZEw6xvlr9eqPcAYsFkxLwrX2RhD78PkVAg==" length="2582652" type="application/octet-stream"/>
+    </item>
+    <item>
+      <title>Version 1.4.2</title>
+      <pubDate>Thu, 17 Dec 2026 01:01:25 +0200</pubDate>
+      <sparkle:version>4</sparkle:version>
+      <sparkle:shortVersionString>1.4.2</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <description><![CDATA[<p>Improve drag-and-drop, Bluetooth, brightness sync and release script</p>]]></description>
+      <enclosure url="https://github.com/requiemqqe/RequiemNotch/releases/download/v1.4.2/RequiemNotch-1.4.2.zip" sparkle:edSignature="jM3G5oUIr6AWImTYQXcsi4yzM+sHIa7557Dx08eaZ7qw7VopULvLQulvRrGWH0/R8scr5QDjGBsYUQ5FvBgsAQ==" length="2582655" type="application/octet-stream"/>
+    </item>
+    <item>
       <title>Version 1.4.2</title>
       <pubDate>Thu, 03 Dec 2026 21:34:09 +0200</pubDate>
       <sparkle:version>3</sparkle:version>
